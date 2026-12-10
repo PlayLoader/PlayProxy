@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Network
+import EMProxy
 
 struct ContentView: View {
     @State private var wireGuardOK: Bool?

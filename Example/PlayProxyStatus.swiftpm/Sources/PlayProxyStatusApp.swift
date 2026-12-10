@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct EMProxyApp: App {
+struct PlayProxyStatusApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
