@@ -22,7 +22,7 @@ public func set_log_callback(_ cb: EMProxyLogCallback?) {
 /// 0 on success, -1 if null address, -2 if UTF-8 error, -3 if invalid socket address, -4 if socket bind failed, -5 if crypto init failed
 /// # Safety
 /// Don't be stupid
-public func start_emotional_damage(_ bind_addr: UnsafePointer<CChar>?) -> Int32 {
+public func start_emotional_damage(_ bind_addr: String) -> Int32 {
     EMProxyController.shared.start(bind_addr)
 }
 
@@ -78,7 +78,7 @@ final class EMProxyController: @unchecked Sendable {
     private let lock = NSLock()
     private var server: EMProxyServer?
 
-    func start(_ pointer: UnsafePointer<CChar>?) -> Int32 {
+    func start(_ string: String) -> Int32 {
         lock.lock()
         defer { lock.unlock() }
 
@@ -86,12 +86,6 @@ final class EMProxyController: @unchecked Sendable {
             log(1, "Proxy already exists, skipping")
             return 0
         }
-        guard let pointer else { return -1 }
-        let bytes = UnsafeBufferPointer(
-            start: UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
-            count: strlen(pointer)
-        )
-        guard let string = String(bytes: bytes, encoding: .utf8) else { return -2 }
         guard let address = Self.parseSocketAddressV4(string) else { return -3 }
 
         let keys: EMProxyKeys
