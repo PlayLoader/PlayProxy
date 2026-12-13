@@ -1,36 +1,6 @@
 import Foundation
 import CryptoKit
 
-struct EMProxyKeys {
-    static let serverPrivateKeyBase64 = "UI+sCDEketXDq6vOAidLe0mYiHogMh1TA2zg3CqlxEA="
-    static let clientPublicKeyBase64 = "ow01dGyrgRSrjln9bGb6fx0FwY5XKSVMTaoKQ2GDSkM="
-
-    let serverPrivate: Curve25519.KeyAgreement.PrivateKey
-    let serverPublic: [UInt8]
-    let peerPublic: [UInt8]
-
-    static func load() -> Result<EMProxyKeys, EMProxyKeyError> {
-        guard let privateBytes = Data(base64Encoded: serverPrivateKeyBase64), privateBytes.count == 32,
-              let serverPrivate = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateBytes) else {
-            return .failure(.serverPrivateKey)
-        }
-        guard let peerBytes = Data(base64Encoded: clientPublicKeyBase64), peerBytes.count == 32,
-              (try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerBytes)) != nil else {
-            return .failure(.clientPublicKey)
-        }
-        return .success(EMProxyKeys(
-            serverPrivate: serverPrivate,
-            serverPublic: Array(serverPrivate.publicKey.rawRepresentation),
-            peerPublic: Array(peerBytes)
-        ))
-    }
-}
-
-enum EMProxyKeyError: Error {
-    case serverPrivateKey
-    case clientPublicKey
-}
-
 final class WireGuardResponder {
     enum Output {
         case writeToNetwork([UInt8])
@@ -50,11 +20,12 @@ final class WireGuardResponder {
         var replay = ReplayWindow()
     }
 
-    private static let construction = Array("Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s".utf8)
-    private static let identifier = Array("WireGuard v1 zx2c4 Jason@zx2c4.com".utf8)
-    private static let labelMac1 = Array("mac1----".utf8)
-    private static let initialChainKey = BLAKE2s.hash(construction)
-    private static let initialHash = BLAKE2s.hash(initialChainKey, identifier)
+    
+    private static let initialChainKey = BLAKE2s.hash(PlayProxyConstants.construction)
+    private static let initialHash = BLAKE2s.hash(
+        initialChainKey,
+        Array(PlayProxyConstants.identifier)
+    )
     private static let presharedKey = [UInt8](repeating: 0, count: 32)
 
     private static let rejectAfterTime: TimeInterval = 180
@@ -66,18 +37,28 @@ final class WireGuardResponder {
     private static let dataHeaderSize = 16
     private static let minDataSize = 32
 
-    private let keys: EMProxyKeys
+    private let serverPrivate: PrivateKey
+    private let serverPublic: PublicKey
+    private let peerPublic: PublicKey
     private let ourMac1Key: [UInt8]
     private let peerMac1Key: [UInt8]
     private let staticStatic: [UInt8]
     private var sessions: [UInt32: Session] = [:]
     private var lastTimestamp = [UInt8](repeating: 0, count: 12)
 
-    init(keys: EMProxyKeys) throws {
-        self.keys = keys
-        ourMac1Key = BLAKE2s.hash(Self.labelMac1, keys.serverPublic)
-        peerMac1Key = BLAKE2s.hash(Self.labelMac1, keys.peerPublic)
-        staticStatic = try Self.dh(keys.serverPrivate, keys.peerPublic)
+    init(
+        serverPrivate: PrivateKey? = nil,
+        peerPublic: PublicKey? = nil
+    ) throws {
+        let serverPrivate = try serverPrivate ?? KeyLoader.serverPrivateKey()
+        let peerPublic = try peerPublic ?? KeyLoader.clientPublicKey()
+
+        self.serverPrivate = serverPrivate
+        self.serverPublic = serverPrivate.publicKey
+        self.peerPublic = peerPublic
+        ourMac1Key = BLAKE2s.hash(PlayProxyConstants.mac1Label, self.serverPublic.rawRepresentation)
+        peerMac1Key = BLAKE2s.hash(PlayProxyConstants.mac1Label, self.peerPublic.rawRepresentation)
+        staticStatic = try Self.dh(self.serverPrivate, Array(self.peerPublic.rawRepresentation))
     }
 
     func decapsulate(_ packet: [UInt8]) -> Output {
@@ -109,16 +90,16 @@ final class WireGuardResponder {
 
         do {
             var chain = Self.initialChainKey
-            var hash = BLAKE2s.hash(Self.initialHash, keys.serverPublic)
+            var hash = BLAKE2s.hash(Self.initialHash, Array(serverPublic.rawRepresentation))
             chain = Self.kdf(chain, initiatorEphemeral, count: 1)[0]
             hash = BLAKE2s.hash(hash, initiatorEphemeral)
 
-            var derived = Self.kdf(chain, try Self.dh(keys.serverPrivate, initiatorEphemeral), count: 2)
+            var derived = Self.kdf(chain, try Self.dh(serverPrivate, initiatorEphemeral), count: 2)
             chain = derived[0]
             guard let peerStatic = try? Self.open(derived[1], counter: 0, encryptedStatic, aad: hash) else {
                 return .error("InvalidAeadTag")
             }
-            guard Self.constantTimeEqual(peerStatic, keys.peerPublic) else {
+            guard Self.constantTimeEqual(peerStatic, Array(peerPublic.rawRepresentation)) else {
                 return .error("WrongKey")
             }
             hash = BLAKE2s.hash(hash, encryptedStatic)
@@ -140,7 +121,7 @@ final class WireGuardResponder {
             chain = Self.kdf(chain, ephemeralPublic, count: 1)[0]
             hash = BLAKE2s.hash(hash, ephemeralPublic)
             chain = Self.kdf(chain, try Self.dh(ephemeral, initiatorEphemeral), count: 1)[0]
-            chain = Self.kdf(chain, try Self.dh(ephemeral, keys.peerPublic), count: 1)[0]
+            chain = Self.kdf(chain, try Self.dh(ephemeral, Array(peerPublic.rawRepresentation)), count: 1)[0]
             derived = Self.kdf(chain, Self.presharedKey, count: 3)
             chain = derived[0]
             hash = BLAKE2s.hash(hash, derived[1])

@@ -9,9 +9,9 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .library(name: "EMProxy", targets: ["EMProxy"])
+        .library(name: "PlayProxy", targets: ["PlayProxy"])
     ],
     targets: [
-        .target(name: "EMProxy")
+        .target(name: "PlayProxy")
     ]
 )
