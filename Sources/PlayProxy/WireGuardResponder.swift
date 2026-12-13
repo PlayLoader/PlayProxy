@@ -46,17 +46,16 @@ final class WireGuardResponder {
     private var sessions: [UInt32: Session] = [:]
     private var lastTimestamp = [UInt8](repeating: 0, count: 12)
 
-    init() async throws {
-        let keyLoader = KeyLoader.shared
-        
-        async let serverPrivate = keyLoader.serverPrivateKey()
-        async let clientPublic = keyLoader.clientPublicKey()
-        
-        let (serverPrivateKey, clientPublicKey) = (try await serverPrivate, try await clientPublic)
-        
-        self.serverPrivate = serverPrivateKey
-        self.serverPublic = self.serverPrivate.publicKey
-        self.peerPublic = clientPublicKey
+    init(
+        serverPrivate: PrivateKey? = nil,
+        peerPublic: PublicKey? = nil
+    ) throws {
+        let serverPrivate = try serverPrivate ?? KeyLoader.serverPrivateKey()
+        let peerPublic = try peerPublic ?? KeyLoader.clientPublicKey()
+
+        self.serverPrivate = serverPrivate
+        self.serverPublic = serverPrivate.publicKey
+        self.peerPublic = peerPublic
         ourMac1Key = BLAKE2s.hash(PlayProxyConstants.mac1Label, self.serverPublic.rawRepresentation)
         peerMac1Key = BLAKE2s.hash(PlayProxyConstants.mac1Label, self.peerPublic.rawRepresentation)
         staticStatic = try Self.dh(self.serverPrivate, Array(self.peerPublic.rawRepresentation))
