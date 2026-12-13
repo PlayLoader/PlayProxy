@@ -34,7 +34,7 @@ public actor PlayProxy {
 
         let responder: WireGuardResponder
         do {
-            responder = try await WireGuardResponder()
+            responder = try WireGuardResponder()
         } catch {
             let reason = String(describing: error)
             await PlayProxyLogger.shared.log(.error, "Failed to initialize WireGuard responder: \(reason)")
@@ -150,9 +150,13 @@ public actor PlayProxy {
         receiveMessage(from: connection, id: id)
     }
 
-    private func receiveMessage(from connection: NWConnection, id: ObjectIdentifier) {
+    nonisolated private func receiveMessage(from connection: NWConnection, id: ObjectIdentifier) {
         connection.receiveMessage { [weak self] data, _, _, error in
             let errorMessage = error?.localizedDescription
+            
+            if error == nil {
+                self?.receiveMessage(from: connection, id: id)
+            }
             Task {
                 await self?.handleMessage(data, error: errorMessage, from: connection, id: id)
             }
@@ -194,8 +198,6 @@ public actor PlayProxy {
                 await PlayProxyLogger.shared.log(.debug, "Ignored an IPv6 packet")
             }
         }
-
-        receiveMessage(from: connection, id: id)
     }
 
     private func send(_ bytes: [UInt8], over connection: NWConnection, id: ObjectIdentifier) {
