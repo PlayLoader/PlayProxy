@@ -1,3 +1,5 @@
+import Foundation
+
 struct BLAKE2s {
     private static let iv: [UInt32] = [
         0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A,
@@ -113,6 +115,12 @@ struct BLAKE2s {
     static func hash(_ parts: [UInt8]...) -> [UInt8] {
         var state = BLAKE2s()
         for part in parts { state.update(part) }
+        return state.finalize()
+    }
+    
+    static func hash(_ parts: Data...) -> [UInt8] {
+        var state = BLAKE2s()
+        for part in parts { state.update(Array(part)) }
         return state.finalize()
     }
 
