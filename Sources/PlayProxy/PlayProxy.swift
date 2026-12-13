@@ -1,3 +1,7 @@
+// Original implementation by Jackson Coxson (em_proxy, https://github.com/jkcoxson/em_proxy)
+// Ported to Swift and modified by the PlayLoader Team (c) 2026
+// SPDX-License-Identifier: AGPL-3.0
+
 import Foundation
 import Network
 
