@@ -47,7 +47,7 @@ public actor PlayProxy {
 
         let listener: NWListener
         do {
-            listener = try NWListener(using: parameters, on: port)
+            listener = try NWListener(using: parameters)
         } catch {
             let reason = String(describing: error)
             await PlayProxyLogger.shared.log(.error, "Failed to create UDP listener: \(reason)")
