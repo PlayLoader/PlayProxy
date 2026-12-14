@@ -3,59 +3,81 @@
 </p>
 
 <h1 align="center">PlayProxy</h1>
-<p align="center">EMProxy rewritten in pure Swift, compatible with Swift Playgrounds!</p>
+<p align="center">EMProxy rewritten in pure Swift, small enough to run inside Swift Playgrounds!</p>
 
 
 ## What is this?
 
-PlayProxy is a Swift port of SideStore's [EM_Proxy](https://github.com/SideStore/em_proxy), a WireGuard loopback server that runs inside an app on the device and sends that same traffic back to the device, which is what [SideStore](https://sidestore.io) uses to reach the device's own services (lockdownd on `10.7.0.1:62078`) through WireGuard
+PlayProxy is a Swift port of SideStore's [em_proxy](https://github.com/SideStore/em_proxy). It's a tiny WireGuard server that runs inside an app on the device and sends traffic straight back to that same device. This lets apps like [SideStore](https://sidestore.io) reach the device's own services (lockdownd on `10.7.0.1:62078`) through the WireGuard app.
 
-Original EM Proxy is written in Rust and ships as a prebuilt framework (which Swift Playgrounds doesn't support and therefore can not build or link), however PlayProxy uses **ONLY** Foundation, CryptoKit and plain BSD sockets with NO dependencies.
+The original is written in Rust and ships as a prebuilt framework, which Swift Playgrounds can't build or link. PlayProxy uses only Foundation, Network and CryptoKit, with no other dependencies, so it builds right inside Swift Playgrounds.
 
 ## How it works
 
-1. WireGuard connects to `127.0.0.1:51820` using the SideStore WG config.
-2. PlayProxy answers the handshake using the same keys as EMProxy.
-3. Every IPv4 packet it decrypts gets its source and destination addresses swapped (bytes 12–15 with 16–19), is encrypted again and sent back (loopback)
-4. A packet sent to `10.7.0.1` therefore comes back into the device as if it came from `10.7.0.1`, and lockdownd answers it as if it's a foreign packet!
+1. The WireGuard app connects to `127.0.0.1:51820` using SideStore's WireGuard config.
+2. PlayProxy answers the WireGuard handshake using the same keys as em_proxy, so existing configs keep working.
+3. Every IPv4 packet it decrypts gets its source and destination addresses swapped (bytes 12–15 with 16–19), is encrypted again and sent back.
+4. A packet sent to `10.7.0.1` therefore comes back into the device as if it came from `10.7.0.1`, and lockdownd answers it.
 
-## Code
+Swapping the two addresses doesn't change the IP, TCP or UDP checksums, so nothing else in the packet needs touching.
+
+## The code
 
 | File | What it does |
 | --- | --- |
-| `EMProxy.swift` | The public functions and the UDP socket on `127.0.0.1:51820`, and the loopback session |
-| `WireGuardResponder.swift` | WG conf answers handshakes (Noise_IKpsk2), keeps sessions, decrypts and encrypts packets, and blocks replayed packets. Uses CryptoKit for Curve25519 and ChaCha20-Poly1305 |
-| `BLAKE2s.swift` | BLAKE2s hash MAC and HMAC WireGuard needs, written in plain Swift because CryptoKit doesn't include BLAKE2 |
+| `PlayProxy.swift` | The `PlayProxy` actor: the UDP listener on `127.0.0.1:51820`, the connections, and the loop that receives packets, swaps the addresses and replies |
+| `WireGuardResponder.swift` | The WireGuard side: answers handshakes (Noise_IKpsk2), keeps sessions, decrypts and encrypts packets, and blocks replayed packets. Uses CryptoKit for Curve25519 and ChaCha20-Poly1305 |
+| `BLAKE2s.swift` | The BLAKE2s hash, MAC and HMAC WireGuard needs, written in plain Swift because CryptoKit doesn't include BLAKE2 |
+| `KeyLoader.swift` | em_proxy's public WireGuard keys, so SideStore's config works as is |
+| `PlayProxyLogger.swift` | Log levels and an optional log callback |
+| `PlayProxyConstants.swift`, `Utils.swift` | WireGuard's protocol labels and small helpers |
 
-## API
+## Usage
 
-PlayProxy keeps em_proxy's function names and return codes so it's as similar as possible to the original Rust build (guys its memory safe)
+Add the package to your app. Swift Playgrounds needs a pinned revision:
 
 ```swift
-set_log_callback { level, message in
-    print(String(cString: message!))
-    return true
-}
-
-start_emotional_damage("127.0.0.1:51820")
-stop_emotional_damage()
+.package(url: "https://github.com/PlayLoader/PlayProxy", revision: "<commit>")
 ```
 
-| `start_emotional_damage` | Meaning |
-| --- | --- |
-| `0` | Started, or already running |
-| `-1` | Address is null |
-| `-2` | Address isn't valid UTF-8 |
-| `-3` | Address isn't a valid IPv4 `host:port` |
-| `-4` | Couldn't bind the socket (port already in use) |
-| `-5` | Couldn't set up the keys |
+```swift
+.product(name: "PlayProxy", package: "PlayProxy")
+```
 
-`stop_emotional_damage` returns `0` once stopped, or `-1` if nothing was running
+Then start it once the app is running:
+
+```swift
+import PlayProxy
+
+try await PlayProxy.shared.startLoopback()   // listens on 127.0.0.1:51820
+await PlayProxy.shared.stopLoopback()
+```
+
+Calling `startLoopback()` again while it's running does nothing. For another port, make your own instance with `PlayProxy(bindPort:)`.
+
+`startLoopback()` throws a `PlayProxyError`:
+
+| Error | Meaning |
+| --- | --- |
+| `invalidBindPort` | The port isn't valid |
+| `listenerAlreadyStarting` | Another `startLoopback()` call is still starting |
+| `listenerFailed` | Couldn't open the UDP listener, usually because the port is already in use |
+| `responderInitializationFailed` | Couldn't set up the keys |
+
+Logs go to `print` at `warn` and above by default. To change that:
+
+```swift
+await PlayProxyLogger.shared.setMinimumLevel(to: .debug)
+await PlayProxyLogger.shared.setCallback { level, message in
+    print("[\(level)] \(message)")
+}
+```
 
 ## Differences from em_proxy
 
-- `test_emotional_damage` isn't included (It was removed from emproxy anyway)
-- Like the original, PlayProxy only replies to what it receives: it never starts handshakes or sends its own keepalives and ignores iPV6
+- A Swift async API replaces em_proxy's C functions (`start_emotional_damage`, `stop_emotional_damage`, `set_log_callback`).
+- `test_emotional_damage` isn't included. It was removed from em_proxy too.
+- Like the original, PlayProxy only replies to what it receives: it never starts handshakes or sends its own keepalives, and IPv6 packets are ignored.
 
 ## Credits
 
@@ -68,4 +90,4 @@ stop_emotional_damage()
 
 This project is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
-PlayProxy is a modified version of [em_proxy](https://github.com/SideStore/em_proxy), ported from Rust to Swift.
+PlayProxy is a modified version of [em_proxy](https://github.com/SideStore/em_proxy), ported from Rust to Swift in December 2026.
